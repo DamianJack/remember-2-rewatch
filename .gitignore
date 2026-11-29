@@ -234,7 +234,6 @@ data/raw/
 # Mac system files
 .DS_Store
 
-# Big data files (rebuilt by the scripts)
-data/merged/
-data/index/
-data/clean/*.json
+# Big data files (rebuilt by the scripts), except the shipped dataset
+data/*
+!data/movies.parquet
