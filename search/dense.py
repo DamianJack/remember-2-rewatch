@@ -1,19 +1,29 @@
 """
 Dense search (meaning search), measured on the same test set as BM25.
 
+Dense reads the whole plot, not only the short overview.
+Every movie gets several fingerprints:
+  - 1 for its short text (title + overview + genres + keywords), as before
+  - 1 for every ~200-word piece of its plot ("chunk")
+A movie's dense score = the score of its best-matching fingerprint.
+
 Input:  data/movies.parquet
-        eval/test_set.json
-Output: data/index/dense_<model>.npy    (the "fingerprints", made once per model, then reused)
-        eval/results_dense_<model>.json  (top 10 for every question, to read by hand)
+        eval/test_set.json   (or another test set: --test eval/test_set_ours.json)
+Output: data/index/dense_<model>_chunks.npy        (all fingerprints, made once, then reused)
+        data/index/dense_<model>_chunks_owner.npy  (which movie each fingerprint belongs to)
+        eval/results_dense_<model>_chunks.json     (top 10 for every question, to read by hand)
+The old one-fingerprint-per-movie files are left untouched, so pipeline.py keeps working.
 
 To try another model, only change the MODEL SETTINGS block below.
 
 Run from the main project folder:
-    python search/dense_search.py
+    python search/dense.py
+    python search/dense.py --test eval/test_set_ours.json
 
-The FIRST run makes the fingerprints for all movies (takes a while: roughly 15-40 min on a Mac).
-Every run after that just loads them (a few seconds).
+The FIRST run makes the fingerprints (takes a while, more than before because there are
+more pieces: roughly 30-60 min on a Mac). Every run after that just loads them (a few seconds).
 """
+import argparse
 import json
 import os
 import sys
@@ -26,7 +36,10 @@ sys.path.insert(0, "cleaning")
 from common import MOVIES_PARQUET, load_movies, make_loose_key, make_title_key  # noqa: E402
 
 MOVIES = MOVIES_PARQUET
-TEST_SET = "eval/test_set.json"
+parser = argparse.ArgumentParser()
+parser.add_argument("--test", default="eval/test_set.json", help="test set to measure on")
+args = parser.parse_args()
+TEST_SET = args.test
 INDEX_DIR = "data/index"
 BM25_RESULTS = "eval/results_bm25.json"        # to compare with the baseline, if it exists
 OLD_DENSE_RESULTS = "eval/results_dense.json"  # the first MiniLM run, to compare with
@@ -44,10 +57,14 @@ QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 # SHORT_NAME = "minilm"
 # QUERY_PREFIX = ""
 
-INDEX = f"{INDEX_DIR}/dense_{SHORT_NAME}.npy"
-OUT = f"eval/results_dense_{SHORT_NAME}.json"
+INDEX = f"{INDEX_DIR}/dense_{SHORT_NAME}_chunks.npy"
+OWNER_FILE = f"{INDEX_DIR}/dense_{SHORT_NAME}_chunks_owner.npy"
+OUT = f"eval/results_dense_{SHORT_NAME}_chunks.json"
+OLD_SHORT_RESULTS = f"eval/results_dense_{SHORT_NAME}.json"  # the short-text-only run, to compare with
 TOP_K = 10
 PLOT_WORDS = 200       # if a movie has no overview, use this many words of its plot
+CHUNK_WORDS = 200      # size of one plot piece (bge-small reads at most ~400 words, so 200 is safe)
+OVERLAP = 50           # pieces overlap a little, so a scene cut in half is still in one piece
 
 
 # ---------- Step 1: load the movies ----------
@@ -64,7 +81,40 @@ def short_text(m):
     parts = [m["title"], story, ", ".join(m["genres"]), ", ".join(m["keywords"])]
     return ". ".join(p for p in parts if p)
 
-texts = [short_text(m) for m in movies]
+
+
+# ---------- Step 2b: cut the plot into ~200-word pieces ----------
+# We use the LONGEST plot a movie has (Wikipedia or CMU). Both tell the same story,
+# so using both would mostly repeat the same pieces and double the build time.
+# The title goes in front of every piece, so the model knows which movie it belongs to.
+def plot_chunks(m):
+    plots = [p for p in (m["wiki_plot"], m["cmu_plot"]) if p]
+    if not plots:
+        return []
+    words = max(plots, key=lambda p: len(p.split())).split()
+    if len(words) <= PLOT_WORDS and not m["tmdb_overview"]:
+        return []          # the short text already contains this whole plot
+    step = CHUNK_WORDS - OVERLAP
+    return [f"{m['title']}. " + " ".join(words[i:i + CHUNK_WORDS])
+            for i in range(0, max(len(words) - OVERLAP, 1), step)]
+
+# All fingerprint texts, grouped by movie: movie 0's texts, then movie 1's, ...
+# owner[j] = which movie text j belongs to; starts[i] = where movie i's texts begin.
+texts, owner, starts = [], [], []
+for i, m in enumerate(movies):
+    starts.append(len(texts))
+    for t in [short_text(m), *plot_chunks(m)]:
+        texts.append(t)
+        owner.append(i)
+owner = np.array(owner, dtype=np.int32)
+starts = np.array(starts, dtype=np.int64)
+print(f"{len(texts)} fingerprint texts for {len(movies)} movies "
+      f"({len(texts) - len(movies)} plot pieces)")
+
+
+def movie_scores(text_scores):
+    """Best score per movie: the highest score among that movie's fingerprints."""
+    return np.maximum.reduceat(text_scores, starts)
 
 
 # ---------- Step 3: the model ----------
@@ -86,7 +136,8 @@ if os.path.exists(IDS_FILE):
     with open(IDS_FILE, encoding="utf-8") as f:
         saved_ids = json.load(f)
 
-if os.path.exists(INDEX) and saved_ids == movie_ids:
+if (os.path.exists(INDEX) and os.path.exists(OWNER_FILE) and saved_ids == movie_ids
+        and np.array_equal(np.load(OWNER_FILE), owner)):
     emb = np.load(INDEX).astype(np.float32)
     print(f"Loaded fingerprints from {INDEX}")
 else:
@@ -95,12 +146,13 @@ else:
     emb = None
 
 if emb is None:
-    print("Making fingerprints for all movies (only when the movie file is new or changed)...")
+    print("Making fingerprints for all movies and plot pieces (only when the movie file is new or changed)...")
     t0 = time.perf_counter()
     emb = model.encode(texts, batch_size=128, show_progress_bar=True,
                        normalize_embeddings=True, convert_to_numpy=True).astype(np.float32)
     os.makedirs(INDEX_DIR, exist_ok=True)
     np.save(INDEX, emb.astype(np.float16))     # float16 = half the file size, same results
+    np.save(OWNER_FILE, owner)
     with open(IDS_FILE, "w", encoding="utf-8") as f:
         json.dump(movie_ids, f)
     print(f"Made and saved {emb.shape[0]} fingerprints of {emb.shape[1]} numbers "
@@ -126,8 +178,12 @@ def find_movie(title, year):
 
 with open(TEST_SET, encoding="utf-8") as f:
     tests = json.load(f)
+index_of = {m["id"]: i for i, m in enumerate(movies)}
 for q in tests:
     q["correct"] = set()
+    if q.get("answer_ids"):          # exact movie ids, if the test set has them
+        q["correct"] = {index_of[x] for x in q["answer_ids"] if x in index_of}
+        continue
     for a in q["answers"]:
         q["correct"] |= find_movie(a["title"], a["year"])
 tests = [q for q in tests if q["correct"]]
@@ -139,7 +195,7 @@ results = []
 for q in tests:
     t0 = time.perf_counter()
     q_emb = model.encode([QUERY_PREFIX + q["query"]], normalize_embeddings=True, convert_to_numpy=True)[0]
-    scores = emb @ q_emb                                   # closeness to every movie (1 = same meaning)
+    scores = movie_scores(emb @ q_emb)                     # best piece per movie (1 = same meaning)
     top = np.argpartition(-scores, TOP_K)[:TOP_K]          # the 10 closest (not yet in order)
     top = top[np.argsort(-scores[top])]                    # put them in order
     ms = (time.perf_counter() - t0) * 1000
@@ -162,18 +218,23 @@ def summary(rows):
             sum(1 / r["rank"] for r in rows if r["rank"]) / n)
 
 def load_results(path):
+    """An older run, but only if it was made on the SAME questions (else the numbers don't compare)."""
     if os.path.exists(path) and path != OUT:
         with open(path, encoding="utf-8") as f:
-            return json.load(f)
+            rows = json.load(f)
+        if {r["qid"] for r in rows} == {r["qid"] for r in results}:
+            return rows
     return None
 
 bm25 = load_results(BM25_RESULTS)
-others = [(f"DENSE {SHORT_NAME}", results), ("MiniLM (1st run)", load_results(OLD_DENSE_RESULTS)), ("BM25", bm25)]
+others = [(f"DENSE whole plot", results), ("DENSE short only", load_results(OLD_SHORT_RESULTS)), ("BM25", bm25)]
 others = [(name, rows) for name, rows in others if rows]
 
 print("\nRight movie in the top 10 (Recall@10) and in 1st place (Hit@1):")
 print(f"{'type':<9}{'n':>4}" + "".join(f"{name:>24}" for name, _ in others))
-for t in ["word", "meaning", "judge", "ALL"]:
+for t in ["word", "meaning", "judge", "tot", "ALL"]:
+    if t != "ALL" and not any(r["type"] == t for r in results):
+        continue
     line = f"{t:<9}"
     for k, (name, rows_all) in enumerate(others):
         rows = rows_all if t == "ALL" else [r for r in rows_all if r["type"] == t]

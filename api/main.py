@@ -91,13 +91,13 @@ def health():
 
 
 @app.get("/search", response_model=SearchResponse)
-def search_get(q: str = Query(..., min_length=1, max_length=500, description="What you remember"),
+def search_get(q: str = Query(..., min_length=1, max_length=2000, description="What you remember"),
                k: int = Query(10, ge=1, le=MAX_K, description="How many movies to return")):
     return _run_search(q, k)
 
 
 class SearchRequest(BaseModel):
-    query: str = Field(..., min_length=1, max_length=500)
+    query: str = Field(..., min_length=1, max_length=2000)
     k: int = Field(10, ge=1, le=MAX_K)
 
 
