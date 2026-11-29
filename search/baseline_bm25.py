@@ -1,7 +1,7 @@
 """
 Baseline: plain BM25 word search on the merged movies, measured on the hand-checked test set.
 
-Input:  data/merged/movies.json   (119,025 movies)
+Input:  data/movies.parquet   (119,025 movies)
         eval/test_set.json         (50 questions + correct movies)
 Output: eval/results_bm25.json     (top 10 for every question, to read by hand)
 
@@ -15,9 +15,9 @@ import time
 import bm25s
 
 sys.path.insert(0, "cleaning")
-from common import make_loose_key, make_title_key  # noqa: E402
+from common import MOVIES_PARQUET, load_movies, make_loose_key, make_title_key  # noqa: E402
 
-MOVIES = "data/merged/movies.json"
+MOVIES = MOVIES_PARQUET
 TEST_SET = "eval/test_set.json"
 OUT = "eval/results_bm25.json"
 TOP_K = 10
@@ -25,8 +25,7 @@ TOP_K = 10
 
 # ---------- Step 1: load the movies ----------
 t0 = time.perf_counter()
-with open(MOVIES, encoding="utf-8") as f:
-    movies = json.load(f)
+movies = load_movies(MOVIES)
 print(f"Loaded {len(movies)} movies in {time.perf_counter() - t0:.1f} s")
 
 

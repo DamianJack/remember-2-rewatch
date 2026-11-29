@@ -18,13 +18,13 @@ import numpy as np
 from sentence_transformers import CrossEncoder, SentenceTransformer
 
 sys.path.insert(0, "cleaning")
-from common import make_loose_key, make_title_key  # noqa: E402
+from common import MOVIES_PARQUET, load_movies, make_loose_key, make_title_key  # noqa: E402
 
 # ---------- SETTINGS ----------
 RERANKER = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 # RERANKER = "BAAI/bge-reranker-base"
 
-MOVIES = "data/merged/movies.json"
+MOVIES = MOVIES_PARQUET
 DENSE_INDEX = "data/index/dense_bge_small.npy"
 DENSE_MODEL = "BAAI/bge-small-en-v1.5"
 QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
@@ -41,8 +41,7 @@ TOP_K = 10
 class HybridSearch:
     def __init__(self):
         t0 = time.perf_counter()
-        with open(MOVIES, encoding="utf-8") as f:
-            self.movies = json.load(f)
+        self.movies = load_movies(MOVIES)
         try:
             import torch
             device = "mps" if torch.backends.mps.is_available() else ("cuda" if torch.cuda.is_available() else "cpu")
@@ -62,7 +61,7 @@ class HybridSearch:
         except FileNotFoundError:
             same = False
         if not same:
-            sys.exit("The dense fingerprints don't match movies.json (it changed). "
+            sys.exit("The dense fingerprints don't match the movie file (it changed). "
                      "Run  python search/dense.py  first to rebuild them.")
         self.dense_model = SentenceTransformer(DENSE_MODEL, device=device)
         # Reranker

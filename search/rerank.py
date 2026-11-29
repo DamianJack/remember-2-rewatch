@@ -2,7 +2,7 @@
 Reranker: the "careful judge". It reads the question TOGETHER with each shortlisted movie
 and gives a new score. The shortlist comes from fusion (BM25 + dense, 3:1).
 
-Input:  data/merged/movies.json
+Input:  data/movies.parquet
         data/index/dense_bge_small.npy   (made by search/dense.py)
         eval/test_set.json
 Output: eval/results_rerank_<name>.json  (top 10 for every question, to read by hand)
@@ -23,9 +23,9 @@ import numpy as np
 from sentence_transformers import CrossEncoder, SentenceTransformer
 
 sys.path.insert(0, "cleaning")
-from common import make_loose_key, make_title_key  # noqa: E402
+from common import MOVIES_PARQUET, load_movies, make_loose_key, make_title_key  # noqa: E402
 
-MOVIES = "data/merged/movies.json"
+MOVIES = MOVIES_PARQUET
 TEST_SET = "eval/test_set.json"
 DENSE_INDEX = "data/index/dense_bge_small.npy"
 
@@ -47,8 +47,7 @@ TOP_K = 10
 
 # ---------- Step 1: load movies ----------
 t0 = time.perf_counter()
-with open(MOVIES, encoding="utf-8") as f:
-    movies = json.load(f)
+movies = load_movies(MOVIES)
 print(f"Loaded {len(movies)} movies in {time.perf_counter() - t0:.1f} s")
 
 try:

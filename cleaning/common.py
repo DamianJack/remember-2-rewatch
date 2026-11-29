@@ -93,3 +93,20 @@ def make_number_free_key(loose_key):
     if stripped == loose_key or len(stripped.split()) < 2:
         return None
     return stripped
+
+MOVIES_PARQUET = "data/movies.parquet"
+
+
+def load_movies(path=MOVIES_PARQUET):
+    """Load the shipped movie file as a list of dicts, same shape as the old movies.json."""
+    import numpy as np
+    df = pd.read_parquet(path)
+    df["source_ids"] = df["source_ids"].map(json.loads)   # stored as text in the parquet
+    movies = df.to_dict("records")
+    for m in movies:
+        for k, v in m.items():
+            if isinstance(v, np.ndarray):
+                m[k] = v.tolist()                          # arrays -> plain lists
+            elif isinstance(v, float) and v != v:
+                m[k] = None                                # NaN -> None, like JSON null
+    return movies

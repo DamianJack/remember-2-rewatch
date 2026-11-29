@@ -1,0 +1,42 @@
+# Try the API with the VS Code "REST Client" extension (humao.rest-client).
+# 1. Start the server from the main project folder:  uvicorn api.main:app --reload
+# 2. Wait for "Ready in ... s" in the terminal (the models load once).
+# 3. Click "Send Request" above any request below.
+
+@base = http://127.0.0.1:8000
+
+### Is it up?
+GET {{base}}/health
+
+### Dataset info
+GET {{base}}/dataset
+### Search (top 10, each part's score + timing)
+GET {{base}}/search?q=a man relives the same day again and again
+
+### Search, only 5 results
+GET {{base}}/search?q=toys that come alive when people leave the room&k=5
+
+### Search with POST and a JSON body
+POST {{base}}/search
+Content-Type: application/json
+
+{
+  "query": "a hacker learns the world is a computer simulation",
+  "k": 5
+}
+
+### One movie's details (paste an "id" from a search result)
+@movie_id = REPLACE_WITH_ID
+GET {{base}}/movies/{{movie_id}}
+
+### Should fail: empty question -> 400
+GET {{base}}/search?q=%20
+
+### Should fail: k too big -> 422
+GET {{base}}/search?q=space&k=99
+
+### Should fail: unknown movie -> 404
+GET {{base}}/movies/does-not-exist
+
+### Download the indexed dataset (the file the search is built from)
+GET {{base}}/dataset

@@ -1,7 +1,7 @@
 """
 Dense search (meaning search), measured on the same test set as BM25.
 
-Input:  data/merged/movies.json
+Input:  data/movies.parquet
         eval/test_set.json
 Output: data/index/dense_<model>.npy    (the "fingerprints", made once per model, then reused)
         eval/results_dense_<model>.json  (top 10 for every question, to read by hand)
@@ -23,9 +23,9 @@ import numpy as np
 from sentence_transformers import SentenceTransformer
 
 sys.path.insert(0, "cleaning")
-from common import make_loose_key, make_title_key  # noqa: E402
+from common import MOVIES_PARQUET, load_movies, make_loose_key, make_title_key  # noqa: E402
 
-MOVIES = "data/merged/movies.json"
+MOVIES = MOVIES_PARQUET
 TEST_SET = "eval/test_set.json"
 INDEX_DIR = "data/index"
 BM25_RESULTS = "eval/results_bm25.json"        # to compare with the baseline, if it exists
@@ -52,8 +52,7 @@ PLOT_WORDS = 200       # if a movie has no overview, use this many words of its 
 
 # ---------- Step 1: load the movies ----------
 t0 = time.perf_counter()
-with open(MOVIES, encoding="utf-8") as f:
-    movies = json.load(f)
+movies = load_movies(MOVIES)
 print(f"Loaded {len(movies)} movies in {time.perf_counter() - t0:.1f} s")
 
 
@@ -92,11 +91,11 @@ if os.path.exists(INDEX) and saved_ids == movie_ids:
     print(f"Loaded fingerprints from {INDEX}")
 else:
     if os.path.exists(INDEX):
-        print("movies.json has changed since the fingerprints were made -> rebuilding them.")
+        print("the movie file has changed since the fingerprints were made -> rebuilding them.")
     emb = None
 
 if emb is None:
-    print("Making fingerprints for all movies (only when movies.json is new or changed)...")
+    print("Making fingerprints for all movies (only when the movie file is new or changed)...")
     t0 = time.perf_counter()
     emb = model.encode(texts, batch_size=128, show_progress_bar=True,
                        normalize_embeddings=True, convert_to_numpy=True).astype(np.float32)

@@ -1,7 +1,7 @@
 """
 Fusion: mix the BM25 list and the dense list into ONE list (Reciprocal Rank Fusion, RRF).
 
-Input:  data/merged/movies.json
+Input:  data/movies.parquet
         data/index/dense_bge_small.npy   (made by search/dense.py)
         eval/test_set.json
 Output: eval/results_fusion.json         (top 10 for every question, best weight setting)
@@ -25,9 +25,9 @@ import numpy as np
 from sentence_transformers import SentenceTransformer
 
 sys.path.insert(0, "cleaning")
-from common import make_loose_key, make_title_key  # noqa: E402
+from common import MOVIES_PARQUET, load_movies, make_loose_key, make_title_key  # noqa: E402
 
-MOVIES = "data/merged/movies.json"
+MOVIES = MOVIES_PARQUET
 TEST_SET = "eval/test_set.json"
 DENSE_INDEX = "data/index/dense_bge_small.npy"
 OUT = "eval/results_fusion.json"
@@ -45,8 +45,7 @@ WEIGHTS = [(1, 0), (0, 1), (1, 1), (2, 1), (3, 1), (5, 1)]
 
 # ---------- Step 1: load movies ----------
 t0 = time.perf_counter()
-with open(MOVIES, encoding="utf-8") as f:
-    movies = json.load(f)
+movies = load_movies(MOVIES)
 print(f"Loaded {len(movies)} movies in {time.perf_counter() - t0:.1f} s")
 
 
